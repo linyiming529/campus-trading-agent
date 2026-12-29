@@ -1,0 +1,18 @@
+{
+  "forced_tool_cases": [
+    {"message": "退货运费谁承担？", "expect": "search_policies"},
+    {"message": "我的订单到哪了？", "expect": "get_orders"},
+    {"message": "AR-1001 适合露营吗", "expect": "get_product_details"},
+    {"message": "推荐一款 250 元以内的双人帐篷", "expect": null}
+  ],
+  "search_cases": [
+    {"query": "帐篷", "expect_first": "AR-1001"},
+    {"query": "露营灯", "expect_in": "AR-1005"},
+    {"query": "咖啡机", "expect_in": "AR-1006"},
+    {"query": "宠物玩具", "expect_in": "AR-1016"}
+  ],
+  "coupon_cases": [
+    {"cart": ["AR-1001"], "expect_next": "CP02", "expect_addon": "AR-1017"},
+    {"cart": ["AR-1001", "AR-1002"], "expect_applied": "CP01"}
+  ]
+}

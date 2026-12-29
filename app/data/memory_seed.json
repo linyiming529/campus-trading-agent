@@ -1,0 +1,24 @@
+{
+  "demo-user": [
+    {
+      "key": "camping_party",
+      "value": "社团露营装备按两大一小准备，偏爱轻量好搭的帐篷",
+      "category": "preference",
+      "updated_at": "2026-12-01T09:00:00+00:00"
+    },
+    {
+      "key": "coffee_habit",
+      "value": "早上喝黑咖啡，合租厨房里用滴滤咖啡机",
+      "category": "preference",
+      "updated_at": "2026-12-01T09:00:00+00:00"
+    }
+  ],
+  "demo-user-2": [
+    {
+      "key": "outdoor_interest",
+      "value": "周末喜欢露营和夜跑，预算敏感",
+      "category": "preference",
+      "updated_at": "2026-12-02T09:00:00+00:00"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+anthropic==0.122.0
+fastapi==0.141.1
+pydantic==2.13.4
+python-dotenv==1.2.2
+uvicorn==0.52.3
+# PostgreSQL 状态层（配置了 DATABASE_URL 时启用；[binary] 自带 libpq，无需系统包）
+psycopg[binary]==3.3.10
+# Redis 分布式回合锁（配置了 REDIS_URL 时启用）
+redis==6.4.0
+# FastAPI 表单/文件上传（新增商品接口的 multipart 解析）
+python-multipart==0.0.20

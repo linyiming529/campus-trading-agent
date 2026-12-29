@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>郑大二手集市 · 商家后台</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261229m">
+</head>
+<!-- portal 类切换到商家后台布局（左侧助手 400px + 右侧业务面板） -->
+<body class="portal">
+  <!-- 顶栏：品牌、当前运营人 pill（#operatorPill，显示当前登录账号）、退出登录与回到集市链接 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">郑</div>
+      <div>郑大二手集市 <small>卖家后台 · 运营助手</small></div>
+    </div>
+    <div class="topright">
+      <span id="operatorPill" class="pill violet">连接中…</span>
+      <button id="logoutBtn" class="link-btn" type="button" hidden>退出登录</button>
+      <a class="link-btn" href="/">← 回到集市</a>
+    </div>
+  </header>
+
+  <!-- 登录/注册门禁：与买家端共用同一套账号与本地令牌；未登录只显示这张卡片 -->
+  <section id="authGate" class="auth-gate" hidden>
+    <div class="auth-card">
+      <h1 id="authTitle">登录郑大二手集市 · 卖家后台</h1>
+      <p class="card-sub">同一个账号既是买家也是卖家：登录后既能去集市购物，也能在这里管理店铺；两端共享同一份账号、记忆与订单数据。</p>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab on" data-mode="login">登录</button>
+        <button type="button" class="auth-tab" data-mode="register">注册</button>
+      </div>
+      <form id="authForm" class="auth-form">
+        <label>用户名
+          <input id="authUser" autocomplete="username" placeholder="3~32 位字母、数字、下划线或连字符" required>
+        </label>
+        <label>密码
+          <input id="authPass" type="password" autocomplete="current-password" placeholder="至少 6 位" required>
+        </label>
+        <div id="authError" class="error-text"></div>
+        <button id="authSubmit" class="btn primary" type="submit">登录</button>
+      </form>
+      <div class="auth-demo">
+        <div class="card-sub">演示账号（点一下自动填入）</div>
+        <div class="auth-demo-row">
+          <button type="button" class="qbtn" data-user="demo-user" data-pass="priya123">Priya · demo-user</button>
+          <button type="button" class="qbtn" data-user="demo-user-2" data-pass="sam123">Sam · demo-user-2</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="portal-layout" id="portalMain" hidden>
+    <!-- 左侧：运营助手聊天区；所有写操作会在这里出现变更预览卡，需人工点批准 -->
+    <section class="panel chat-panel">
+      <div class="chat-head">
+        <span class="dot"></span>
+        <b>运营助手</b>
+        <span class="card-sub">经营分析 · 库存 · 定价 · 活动（写操作需审批）</span>
+      </div>
+      <div class="chat-scroll" id="chatScroll"></div>
+      <div class="composer">
+        <textarea id="chatInput" rows="1" placeholder="问问经营表现，或让我暂存一个调价 / 补货 / 优惠券变更…"></textarea>
+        <button id="sendBtn" class="btn primary" type="button">发送</button>
+      </div>
+    </section>
+
+    <!-- 右侧四个业务面板：概览 KPI、待办与暂存变更、商品列表、活动表现 -->
+    <section class="portal-sections">
+      <div class="panel">
+        <div class="panel-head">
+          <!-- 概览面板：KPI 卡片由 merchant.js 的 renderOverview 写入 #kpiGrid -->
+          <h2>今日经营概览</h2>
+          <span id="snapshotDate" class="pill muted">—</span>
+        </div>
+        <div class="panel-body">
+          <div class="kpi-grid" id="kpiGrid"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <!-- 被拍下的订单：买家真实下单后出现在这里；未发货可点「确认发货」，也可让助手 stage_shipment 暂存后批准 -->
+          <h2>被拍下的订单</h2>
+          <span id="toShipPill" class="pill warn">待发货 0</span>
+        </div>
+        <div class="panel-body">
+          <div class="card-sub" style="margin-bottom:8px">买家下单后会出现在这里（只显示本店商品）；点「确认发货」即完成发货，运单号自动生成（也可让助手在对话里暂存发货并由你批准）。</div>
+          <div id="sellerOrdersBody"><div class="empty">加载中…</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <!-- 待办面板：订单异常，下方是待审批变更（含批准/丢弃按钮） -->
+          <h2>待办与暂存变更</h2>
+          <span id="changeCount" class="pill warn">待审批 0</span>
+        </div>
+        <div class="panel-body">
+          <div>
+            <div class="card-title" style="margin-bottom:6px">订单异常</div>
+            <div class="list" id="orderIssues"></div>
+          </div>
+          <div style="margin-top:14px">
+            <div class="card-title" style="margin-bottom:6px">待审批变更</div>
+            <div class="list" id="pendingChanges"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <!-- AI 新增商品：上传图片 + 描述 → 后端调用模型生成结构化草稿（Pydantic 校验）→ 保存并上架 -->
+          <h2>新增商品（AI 助手）</h2>
+          <span class="card-sub">上传图片 + 描述，AI 生成标题 / 价格 / 分类 / 描述</span>
+        </div>
+        <div class="panel-body">
+          <form id="newProductForm" class="new-product-form">
+            <label class="np-file">商品图片（可选，≤3MB，JPEG/PNG/WebP）
+              <input id="npImage" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+            <textarea id="npDesc" rows="3" maxlength="1000" required
+              placeholder="例：毕业出清九成新山地自行车，21 速，送车锁，校内可看车自提"></textarea>
+            <div class="np-row">
+              <label>默认库存 <input id="npStock" type="number" min="1" max="99" value="1"></label>
+              <button id="npSubmit" class="btn primary" type="submit">AI 生成草稿</button>
+            </div>
+            <div id="npResult" class="np-result"></div>
+          </form>
+
+          <!-- AI 草稿编辑区：生成后先在这里修改，点「确认上架」才会校验并保存；初始隐藏 -->
+          <form id="npEditor" class="np-editor" hidden>
+            <div class="np-editor-head">
+              <b>确认 / 编辑商品信息</b>
+              <span class="card-sub">AI 生成的内容都可以改，点击「确认上架」后才会保存</span>
+            </div>
+            <div class="np-editor-body">
+              <img id="npPreview" class="np-preview-img" alt="商品图预览" hidden>
+              <div class="np-fields">
+                <label>标题 <input id="npTitle" maxlength="40" required></label>
+                <div class="np-inline">
+                  <label>价格 <input id="npPrice" type="number" min="0.01" step="0.01" required></label>
+                  <label>分类
+                    <select id="npCategory">
+                      <option>户外露营</option><option>家居厨房</option><option>办公电子</option>
+                      <option>运动健身</option><option>旅行出行</option><option>宠物用品</option>
+                    </select>
+                  </label>
+                  <label>成色 <input id="npCondition" maxlength="12" required></label>
+                  <label>库存 <input id="npEditStock" type="number" min="1" max="99" required></label>
+                </div>
+                <label>短描述 <input id="npShort" maxlength="120" required></label>
+                <label>长描述 <textarea id="npLong" rows="4" maxlength="600" required></textarea></label>
+                <div class="np-attrs-edit">
+                  <div class="card-sub">属性（可增删改）</div>
+                  <div id="npAttrs"></div>
+                  <button type="button" id="npAddAttr" class="btn">+ 添加属性</button>
+                </div>
+                <div class="np-row">
+                  <span id="npAiNote" class="card-sub"></span>
+                  <div class="np-actions">
+                    <button type="button" id="npRegenerate" class="btn">重新生成草稿</button>
+                    <button type="submit" id="npConfirm" class="btn primary">确认上架</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <!-- 商品面板：搜索框 + 列表（#listingsBody），显示价格/库存/规格标记 -->
+          <h2>商品列表</h2>
+          <span class="card-sub">可让助手按商品 id 调价、改库存或文案</span>
+        </div>
+        <div class="panel-body">
+          <div class="listing-toolbar">
+            <input id="listingQuery" placeholder="搜索商品标题或分类…">
+            <button id="listingSearchBtn" class="btn" type="button">搜索</button>
+          </div>
+          <div id="listingsBody"><div class="empty">加载中…</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <!-- 活动面板：名称/渠道/花费/收入/预算/ROAS -->
+          <h2>活动表现</h2>
+          <span class="card-sub">演示归因口径</span>
+        </div>
+        <div class="panel-body" id="campaignsBody"><div class="empty">加载中…</div></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 先加载公共工具，再加载商家后台脚本 merchant.js -->
+  <script src="/static/common.js?v=20261229m"></script>
+  <script src="/static/merchant.js?v=20261229m"></script>
+</body>
+</html>

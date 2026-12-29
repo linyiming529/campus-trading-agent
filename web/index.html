@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>郑大二手集市 · 校园二手交易助手</title>
+  <meta name="description" content="郑州大学校园二手交易平台：找闲置好物、比参数、算优惠券凑单、查订单与售后。">
+  <link rel="stylesheet" href="/static/styles.css?v=20261229m">
+</head>
+<body>
+  <!-- 顶栏：品牌、当前登录用户 pill（#shopper，由 store.js 填充）、我的订单、退出登录与商家后台入口 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">郑</div>
+      <div>郑大二手集市 <small>校园二手 · AI 导购助手</small></div>
+    </div>
+    <div class="topright">
+      <span id="shopper" class="pill">连接中…</span>
+      <a id="ordersLink" class="link-btn" href="/orders">我的订单</a>
+      <button id="logoutBtn" class="link-btn" type="button" hidden>退出登录</button>
+      <a class="link-btn" href="/merchant">商家后台 →</a>
+    </div>
+  </header>
+
+  <!-- 登录/注册门禁：未登录时只显示这张卡片；登录成功后由 store.js 隐藏它并显示集市主布局 -->
+  <section id="authGate" class="auth-gate" hidden>
+    <div class="auth-card">
+      <h1 id="authTitle">登录郑大二手集市</h1>
+      <p class="card-sub">郑州大学校园二手交易平台：找闲置好物、算优惠券凑单、查订单与售后；每个账号只能看到自己的数据。</p>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab on" data-mode="login">登录</button>
+        <button type="button" class="auth-tab" data-mode="register">注册</button>
+      </div>
+      <form id="authForm" class="auth-form">
+        <label>用户名
+          <input id="authUser" autocomplete="username" placeholder="3~32 位字母、数字、下划线或连字符" required>
+        </label>
+        <label>密码
+          <input id="authPass" type="password" autocomplete="current-password" placeholder="至少 6 位" required>
+        </label>
+        <div id="authError" class="error-text"></div>
+        <button id="authSubmit" class="btn primary" type="submit">登录</button>
+      </form>
+      <div class="auth-demo">
+        <div class="card-sub">演示账号（点一下自动填入，对应预置画像与订单）</div>
+        <div class="auth-demo-row">
+          <button type="button" class="qbtn" data-user="demo-user" data-pass="priya123">Priya · demo-user</button>
+          <button type="button" class="qbtn" data-user="demo-user-2" data-pass="sam123">Sam · demo-user-2</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 主布局两栏：左侧聊天面板，右侧购物车与长期记忆侧栏；未登录时整体隐藏 -->
+  <main class="store-layout" id="storeMain" hidden>
+    <!-- 聊天区：消息滚动区 #chatScroll + 输入区 textarea/发送按钮，交互逻辑全在 store.js -->
+    <section class="panel chat-panel">
+      <div class="chat-head">
+        <span class="dot"></span>
+        <b>郑大二手小助手</b>
+        <span class="card-sub">找好物 · 比参数 · 券后凑单 · 查订单</span>
+      </div>
+      <div class="chat-scroll" id="chatScroll"></div>
+      <div class="composer">
+        <textarea id="chatInput" rows="1" placeholder="问问校园好物、优惠券怎么凑单，或查订单…"></textarea>
+        <button id="sendBtn" class="btn primary" type="button">发送</button>
+      </div>
+    </section>
+
+    <!-- 侧栏上：购物车（行项目/数量/券提示）；下：记住的偏好（可改可删） -->
+    <aside class="side-col">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>购物车</h2>
+          <span id="cartCount" class="pill muted">0 件</span>
+        </div>
+        <div class="panel-body" id="cartBody"><div class="empty">加载中…</div></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>记住的偏好</h2>
+          <span class="pill muted">可改可删</span>
+        </div>
+        <div class="panel-body" id="memoryBody"><div class="empty">加载中…</div></div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- 先 loading 公共工具（请求/SSE 解析/卡片视图），再加载店铺页逻辑 store.js -->
+  <script src="/static/common.js?v=20261229m"></script>
+  <script src="/static/store.js?v=20261229m"></script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+name: campus-trading-agent
+
+services:
+  # PostgreSQL：跨 worker 共享会话文档、消息、购物车、记忆与商家变更台账。
+  postgres:
+    image: docker.m.daocloud.io/library/postgres:16-alpine
+    container_name: campus-postgres
+    environment:
+      POSTGRES_USER: campus
+      POSTGRES_PASSWORD: campus
+      POSTGRES_DB: campus
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campus -d campus"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Redis：SET NX EX + Lua 的跨 worker 回合锁，appendonly 保证重启后锁状态可恢复。
+  redis:
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    container_name: campus-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    container_name: campus-trading-agent
+    # 两个 uvicorn worker 才是 PG 共享状态 + Redis 回合锁真正派上用场的场景：
+    # 同一会话的两个请求可能落到不同进程，内存锁/SQLite 都挡不住。
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "2"]
+    ports:
+      - "127.0.0.1:8010:8010"
+    env_file:
+      - path: .env
+        required: false
+      - path: ../.env
+        required: false
+    environment:
+      APP_DB_PATH: /data/campus_trading.db
+      # 注入这两个变量即启用生产式组合；删掉它们会自动回退 SQLite + 内存锁。
+      DATABASE_URL: postgresql://campus:campus@postgres:5432/campus
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - campusdata:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  campusdata:
+  pgdata:
+  redisdata:

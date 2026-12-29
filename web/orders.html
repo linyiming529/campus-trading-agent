@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>郑大二手集市 · 我的订单</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261229m">
+</head>
+<body>
+  <!-- 顶栏：品牌、当前登录用户、返回购物助手与退出登录 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">郑</div>
+      <div>郑大二手集市 <small>我的订单</small></div>
+    </div>
+    <div class="topright">
+      <span id="orderUser" class="pill">读取中…</span>
+      <a class="link-btn" href="/">← 返回二手集市</a>
+      <button id="logoutBtn" class="link-btn" type="button" hidden>退出登录</button>
+    </div>
+  </header>
+
+  <!-- 订单列表 + 默认收货地址：orders.js 用登录 Cookie 调 /api/me/orders 与 /api/me/address -->
+  <main class="orders-layout">
+    <!-- 默认收货地址卡片：可查看/修改，下单时自动带出（未登录时隐藏） -->
+    <section id="addressCard" class="panel address-card" hidden>
+      <div class="panel-head">
+        <h2>默认收货地址</h2>
+        <span class="card-sub">下单时自动带出，可随时修改</span>
+      </div>
+      <div class="panel-body">
+        <form id="addressForm" class="address-form">
+          <label>收货人 <input id="addrName" maxlength="20" autocomplete="name" required></label>
+          <label>手机号 <input id="addrPhone" maxlength="11" inputmode="numeric" autocomplete="tel" required></label>
+          <label>校区
+            <select id="addrCampus">
+              <option>主校区</option>
+              <option>南校区</option>
+              <option>北校区</option>
+              <option>东校区</option>
+            </select>
+          </label>
+          <label>宿舍楼 <input id="addrBuilding" maxlength="30" placeholder="例：松园 8 号楼" required></label>
+          <label>房间号 <input id="addrRoom" maxlength="10" placeholder="例：302（可选）"></label>
+          <div class="address-actions">
+            <button id="addrSave" class="btn primary" type="submit">保存默认地址</button>
+            <span id="addrMsg" class="card-sub"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>我的订单</h2>
+        <span id="orderCount" class="pill muted">…</span>
+      </div>
+      <div class="panel-body" id="ordersBody"><div class="empty">加载中…</div></div>
+    </section>
+  </main>
+
+  <script src="/static/common.js?v=20261229m"></script>
+  <script src="/static/orders.js?v=20261229m"></script>
+</body>
+</html>

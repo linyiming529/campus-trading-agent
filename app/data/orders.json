@@ -1,0 +1,74 @@
+{
+  "orders": [
+    {
+      "order_id": "ORD-1001",
+      "user_id": "demo-user",
+      "status": "delivered",
+      "placed_at": "2026-12-10",
+      "total": 148.0,
+      "estimated_delivery": "已于 12 月 12 日送达（菜鸟驿站代收）",
+      "items": [
+        {
+          "product_id": "AR-1006",
+          "title": "12 杯可编程滴滤咖啡机",
+          "price": 79.0,
+          "quantity": 1
+        },
+        {
+          "product_id": "AR-1005",
+          "title": "便携露营灯（九成新）",
+          "price": 69.0,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "order_id": "ORD-1002",
+      "user_id": "demo-user",
+      "status": "delayed",
+      "placed_at": "2026-12-22",
+      "total": 199.0,
+      "estimated_delivery": "预计 12 月 29 日送到驿站（配送延误）",
+      "items": [
+        {
+          "product_id": "AR-1001",
+          "title": "九成新 户外双人速开帐篷",
+          "price": 199.0,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "order_id": "ORD-1003",
+      "user_id": "demo-user-2",
+      "status": "delivered",
+      "placed_at": "2026-12-18",
+      "total": 299.0,
+      "estimated_delivery": "已于 12 月 20 日送达（菜鸟驿站代收）",
+      "items": [
+        {
+          "product_id": "AR-1010",
+          "title": "87 键机械键盘（自用转让）",
+          "price": 299.0,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "order_id": "ORD-1004",
+      "user_id": "demo-user-2",
+      "status": "delayed",
+      "placed_at": "2026-12-23",
+      "total": 139.0,
+      "estimated_delivery": "预计 12 月 30 日送到驿站（配送延误）",
+      "items": [
+        {
+          "product_id": "AR-1013",
+          "title": "天然橡胶瑜伽垫",
+          "price": 139.0,
+          "quantity": 1
+        }
+      ]
+    }
+  ]
+}
