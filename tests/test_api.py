@@ -14,11 +14,6 @@ from unittest.mock import patch
 
 # 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault("APP_DB_PATH", str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"))
-try:
-    os.unlink(os.environ["APP_DB_PATH"])
-except OSError:
-    pass
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -26,7 +21,7 @@ from app import main  # noqa: E402
 from app.gates import remember_products  # noqa: E402
 
 
-# 注意：测试库路径在导入 app.main 之前就设好（APP_DB_PATH 指向临时文件），避免污染项目数据库。
+# 注意：测试连的是 DATABASE_URL 指向的 PostgreSQL（app 容器里的 campus 库），用随机用户与自建商品隔离。
 class ApiSmokeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -109,7 +104,7 @@ class ApiSmokeTest(unittest.TestCase):
 
     # 记忆列表/PATCH 修改/DELETE 删除；订单列表只返回当前用户的订单。
     def test_memory_routes_and_orders(self) -> None:
-        # PostgreSQL 是持久卷、且与服务进程共享，不能像 SQLite 那样靠「每次删临时库」重置：
+        # PostgreSQL 是持久卷、且与服务进程及测试进程共享，不能靠「每次删库」重置：
         # 显式补齐前置事实，保证重复运行/两个后端下都成立。
         seed = {"key": "camping_party", "value": "社团露营装备按两大一小准备，偏爱轻量好搭的帐篷"}
         main.storage.upsert_fact("demo-user", seed)

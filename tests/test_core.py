@@ -1,7 +1,9 @@
-"""精简版零售助手核心测试（unittest，零外部服务）。
+"""精简版零售助手核心测试（unittest，连 PostgreSQL 隔离 schema）。
 
 覆盖：优惠券凑单引擎、购物车写闸门、会话版本 CAS、记忆清除代次、商家暂存变更审批闭环。
-在 campus-trading-agent 目录下运行：python -m unittest discover -s tests -v
+测试连 DATABASE_URL 指向的 PostgreSQL：每个测试类用独立 schema（tests/pg_test_utils.py）建表并
+写入内置种子数据，结束时 DROP，不会污染主库；在 app 容器里运行：
+    docker compose exec app python -m unittest discover -s tests -v
 """
 
 # 中文导读（核心规则单测，按业务分组阅读）：
@@ -15,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from app import config
 from app.catalog import Catalog
 from app.coupons import build_coupon_plan
 from app.gates import (
@@ -27,11 +28,8 @@ from app.gates import (
 )
 from app.merchant import ChangeError, MerchantExecutor, MerchantService
 from app.memory import save_fact
-from app.storage import SessionConflictError, Storage
-
-
-def make_catalog() -> Catalog:
-    return Catalog(config.DATA_DIR)
+from app.storage import SessionConflictError
+from tests.pg_test_utils import drop_isolated_storage, new_isolated_catalog
 
 
 def line(catalog: Catalog, product_id: str, quantity: int = 1) -> dict:
@@ -49,8 +47,16 @@ def line(catalog: Catalog, product_id: str, quantity: int = 1) -> dict:
 
 # 一、券引擎测试：调用纯函数 build_coupon_plan，不需要数据库与模型。
 class CouponPlanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.storage, cls.catalog, cls._schema = new_isolated_catalog()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        drop_isolated_storage(cls.storage, cls._schema)
+
     def setUp(self) -> None:
-        self.catalog = make_catalog()
+        self.catalog = type(self).catalog
 
     # 空购物车：没有可用券、没有下一张可凑券，options 为空。
     def test_empty_cart_has_no_plan(self) -> None:
@@ -99,14 +105,13 @@ class CouponPlanTest(unittest.TestCase):
 # 二、购物车写闸门测试：直接调 gates 里的异步函数（unittest IsolatedAsyncioTestCase）。
 class CartGateTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.catalog = make_catalog()
-        self.storage = Storage(":memory:")
+        self.storage, self.catalog, self._schema = new_isolated_catalog()
         self.record = self.storage.start_session("demo-user")
         self.sid = self.record["session_id"]
         self.state = self.record["state"]
 
     def tearDown(self) -> None:
-        self.storage.close()
+        drop_isolated_storage(self.storage, self._schema)
 
     # 没在 seen_products 里的商品 id 加购会被 provenance 闸门拦下（status=held）。
     def test_provenance_blocks_unseen_product(self) -> None:
@@ -177,13 +182,13 @@ class CartGateTest(unittest.TestCase):
         return value
 
 
-# 三、会话存储测试：临时 SQLite 文件，验证版本 CAS 与记忆清除代次。
+# 三、会话存储测试：每个用例一个独立 PostgreSQL schema，验证版本 CAS 与记忆清除代次。
 class SessionStorageTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.storage = Storage(":memory:")
+        self.storage, self.catalog, self._schema = new_isolated_catalog()
 
     def tearDown(self) -> None:
-        self.storage.close()
+        drop_isolated_storage(self.storage, self._schema)
 
     # 会话创建 version=1；用旧版本保存会抛 SessionConflictError；新版本保存成功并递增。
     def test_session_lifecycle_and_version_cas(self) -> None:
@@ -213,7 +218,7 @@ class SessionStorageTest(unittest.TestCase):
 
     # 种子记忆只播一次；clear_memory 后清除代次递增且事实清空。
     def test_memory_seed_only_once_and_purge_generation(self) -> None:
-        catalog = make_catalog()
+        catalog = self.catalog
         self.storage.seed_memory(catalog)
         count = len(self.storage.get_facts("demo-user"))
         self.assertGreaterEqual(count, 2)
@@ -229,8 +234,7 @@ class SessionStorageTest(unittest.TestCase):
 # 四、商家暂存变更测试：MerchantService 的护栏与审批后应用。
 class MerchantChangeTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.catalog = make_catalog()
-        self.storage = Storage(":memory:")
+        self.storage, self.catalog, self._schema = new_isolated_catalog()
         self.storage.seed_memory(self.catalog)
         self.service = MerchantService(self.catalog, self.storage)
         self.record = self.storage.start_session("merchant:acme-retail")
@@ -238,7 +242,7 @@ class MerchantChangeTest(unittest.TestCase):
         self.state = self.record["state"]
 
     def tearDown(self) -> None:
-        self.storage.close()
+        drop_isolated_storage(self.storage, self._schema)
 
     def _executor(self) -> MerchantExecutor:
         return MerchantExecutor(

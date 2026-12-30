@@ -378,8 +378,7 @@ def _find_order(storage: Any, order_id: str | None) -> dict[str, Any] | None:
 
 # 下单成功后把库里的库存与订单同步回当前进程内存目录（响应立即可见，不必等下一次请求中间件）。
 def _refresh_catalog(storage: Any, catalog: Catalog) -> None:
-    catalog.apply_stock_levels(storage.stock_levels())
-    catalog.refresh_orders(storage.list_orders)
+    catalog.reload()
 
 
 # 第二步：确认支付。真实扣库存 + 写订单 + 清购物车都在 storage.complete_checkout 的一个事务里完成；

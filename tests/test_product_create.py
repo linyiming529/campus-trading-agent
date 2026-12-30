@@ -1,7 +1,7 @@
 """新增商品接口测试（两步流程）：AI 生成草稿（不落库）→ 用户编辑 → 确认上架（Pydantic 再校验并保存）。
 
 不访问真实模型：patch main.client 为返回固定 tool_use 结果的假客户端，请求走真实 HTTP（TestClient），
-数据落 SQLite 临时库（容器里是 PostgreSQL）；每个用例结束后清理自己创建的商品。
+数据落 PostgreSQL（app 容器里的 DATABASE_URL）；每个用例结束后清理自己创建的商品。
 """
 
 # 中文导读：
@@ -20,13 +20,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-# 与 test_api.py 共用同一个临时库路径；单独运行时也兜底指向临时文件。
 # 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

@@ -1,7 +1,7 @@
 name: campus-trading-agent
 
 services:
-  # PostgreSQL：跨 worker 共享会话文档、消息、购物车、记忆与商家变更台账。
+  # PostgreSQL：项目唯一数据源（商品、券、订单、支付、库存、地址、会话、购物车、记忆、变更台账、账号等）。
   postgres:
     image: docker.m.daocloud.io/library/postgres:16-alpine
     container_name: campus-postgres
@@ -35,8 +35,8 @@ services:
   app:
     build: .
     container_name: campus-trading-agent
-    # 两个 uvicorn worker 才是 PG 共享状态 + Redis 回合锁真正派上用场的场景：
-    # 同一会话的两个请求可能落到不同进程，内存锁/SQLite 都挡不住。
+    # 两个 uvicorn worker 是 PG 共享状态 + Redis 回合锁真正派上用场的场景：
+    # 同一会话的两个请求可能落到不同进程，内存锁挡不住；所有业务数据都在 PostgreSQL 里。
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "2"]
     ports:
       - "127.0.0.1:8010:8010"
@@ -46,12 +46,9 @@ services:
       - path: ../.env
         required: false
     environment:
-      APP_DB_PATH: /data/campus_trading.db
-      # 注入这两个变量即启用生产式组合；删掉它们会自动回退 SQLite + 内存锁。
+      # PostgreSQL 是唯一数据源（必须配置，没有 SQLite 回退）；Redis 做跨 worker 回合锁与限流计数。
       DATABASE_URL: postgresql://campus:campus@postgres:5432/campus
       REDIS_URL: redis://redis:6379/0
-    volumes:
-      - campusdata:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +57,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  campusdata:
   pgdata:
   redisdata:

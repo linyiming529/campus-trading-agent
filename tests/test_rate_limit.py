@@ -17,10 +17,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
 
 from fastapi.testclient import TestClient  # noqa: E402

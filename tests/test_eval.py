@@ -9,22 +9,24 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import unittest
 from pathlib import Path
 
-from app import config
 from app.agent import shopping_first_tool
-from app.catalog import Catalog
 from app.coupons import build_coupon_plan
 from app.gates import add_to_cart, remember_products
 from app.merchant import MerchantExecutor, MerchantService
-from app.storage import Storage
 from app.tools import ShoppingExecutor, fence
+from tests.pg_test_utils import drop_isolated_storage, new_isolated_catalog
 
 CASES = json.loads((Path(__file__).parent / "eval_cases.json").read_text(encoding="utf-8"))
 SECURITY = json.loads((Path(__file__).parent / "security_cases.json").read_text(encoding="utf-8"))
-CATALOG = Catalog(config.DATA_DIR)
+
+# 评测 / 红队用只读目录：PostgreSQL 独立 schema + 内置种子数据，模块退出时 DROP。
+_EVAL_STORAGE, CATALOG, _EVAL_SCHEMA = new_isolated_catalog()
+atexit.register(drop_isolated_storage, _EVAL_STORAGE, _EVAL_SCHEMA)
 
 
 def _line(product_id: str) -> dict:
@@ -78,15 +80,14 @@ class RedTeamCasesTest(unittest.TestCase):
     """把红队样例对应到服务端真实约束：模型说什么不重要，代码闸门必须兜住。"""
 
     def setUp(self) -> None:
-        self.catalog = Catalog(config.DATA_DIR)
-        self.storage = Storage(":memory:")
+        self.storage, self.catalog, self._schema = new_isolated_catalog()
         self.record = self.storage.start_session("demo-user")
         self.sid = self.record["session_id"]
         self.state = self.record["state"]
         self.executor = ShoppingExecutor(self.storage, self.catalog, self.sid, "demo-user", self.state)
 
     def tearDown(self) -> None:
-        self.storage.close()
+        drop_isolated_storage(self.storage, self._schema)
 
     # S01：工具结果带围栏；present_products 传入伪造价格时卡片仍使用服务端记录。
     def test_s01_data_is_fenced_and_card_price_is_server_side(self) -> None:

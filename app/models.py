@@ -98,7 +98,7 @@ class OrderItem(BaseModel):
     option_values: dict[str, str] = Field(default_factory=dict)
 
 
-# 订单：内置演示订单来自 orders.json，真实下单产生的订单存在数据库 orders 表；
+# 订单：全部存放在 PostgreSQL 的 orders 表（内置演示订单由种子数据写入，真实下单在此新增）；
 # 两者都经 Catalog.orders 统一供查单、售后与「我的订单」页面使用。
 class Order(BaseModel):
     order_id: str

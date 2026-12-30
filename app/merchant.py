@@ -604,6 +604,8 @@ class MerchantService:
             if payload["new_price"] < floor:
                 raise ChangeError(f"调价低于最低限价 ¥{floor:.2f}，护栏拒绝应用。")
             product.price = float(payload["new_price"])
+            # 写回 PostgreSQL 的 products 表，重启/其它 worker 下一次 reload 后价格保持。
+            self.storage.save_product(product.product_id, product.model_dump())
             change["result_note"] = f"售价已更新为 ¥{product.price:.2f}"
         elif kind == "listing":
             product = self.catalog.listings.get(payload["product_id"])
@@ -611,38 +613,42 @@ class MerchantService:
                 raise ChangeError("商品已不存在，无法应用文案修改。")
             for key, value in payload["fields"].items():
                 setattr(product, key, value)
+            # 文案同样写回 products 表持久化。
+            self.storage.save_product(product.product_id, product.model_dump())
             change["result_note"] = "商品文案已更新"
         elif kind == "promotion":
             coupon_id = "P-" + change_id
             if not any(c.coupon_id == coupon_id for c in self.catalog.coupons):
-                self.catalog.coupons.append(
-                    Coupon(
-                        coupon_id=coupon_id,
-                        name=payload["name"],
-                        threshold=float(payload["threshold"]),
-                        discount=float(payload["discount"]),
-                        scope=payload["scope"],
-                    )
+                coupon = Coupon(
+                    coupon_id=coupon_id,
+                    name=payload["name"],
+                    threshold=float(payload["threshold"]),
+                    discount=float(payload["discount"]),
+                    scope=payload["scope"],
                 )
+                self.catalog.coupons.append(coupon)
+                # 新券写入 PostgreSQL 的 coupons 表：重启/多 worker 都能看到（C 端券引擎与凑单）。
+                self.storage.save_coupon(coupon.model_dump())
             change["result_note"] = f"优惠券 {coupon_id} 已生效，C 端券与凑单引擎立即可见"
         elif kind == "campaign":
             campaign_id = "CMP-" + change_id
             if not any(c.get("campaign_id") == campaign_id for c in self.catalog.campaigns):
                 today = self.snapshot()["date"]
-                self.catalog.campaigns.append(
-                    {
-                        "campaign_id": campaign_id,
-                        "name": payload["name"],
-                        "channel": "站内",
-                        "status": "进行中",
-                        "audience": payload["audience"],
-                        "spend": 0.0,
-                        "revenue": 0.0,
-                        "budget": float(payload["budget"]),
-                        "start_date": today,
-                        "end_date": "",
-                    }
-                )
+                campaign = {
+                    "campaign_id": campaign_id,
+                    "name": payload["name"],
+                    "channel": "站内",
+                    "status": "进行中",
+                    "audience": payload["audience"],
+                    "spend": 0.0,
+                    "revenue": 0.0,
+                    "budget": float(payload["budget"]),
+                    "start_date": today,
+                    "end_date": "",
+                }
+                self.catalog.campaigns.append(campaign)
+                # 新活动写入 PostgreSQL 的 merchant_campaigns 表持久化。
+                self.storage.save_campaign(campaign)
             change["result_note"] = f"营销活动 {campaign_id} 已创建"
         elif kind == "shipment":
             # 发货变更：只推进当前卖家名下商品行；全部卖家发完整单状态才变 shipped。

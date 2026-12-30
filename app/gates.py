@@ -6,7 +6,7 @@
 # 中文导读（购物车写闸门）：
 # - 所有加购入口——模型工具 add_to_cart 与页面按钮 /api/cart/add——最终都调用这里的 add_to_cart。
 # - 依次检查：数量 ≥1 → provenance（本会话见过）→ 规格（父商品必须选变体）→ 缺货 → 加锁后
-#   行数上限（50）与单件上限（24）与库存截断 → 写入 SQLite → 返回 cart_update 事件。
+#   行数上限（50）与单件上限（24）与库存截断 → 写入 PostgreSQL → 返回 cart_update 事件。
 # - 会话级 asyncio.Lock 防止同一会话并发工具调用互相踩；同会话「回合」互斥在 app/turn_lock.py（Redis 分布式锁）。
 
 from __future__ import annotations

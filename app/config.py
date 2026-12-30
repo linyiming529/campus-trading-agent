@@ -8,9 +8,9 @@
 # - 这是整个后端唯一的「配置入口」：路径、模型提供商判断、后端选择、限额常量都从这里读。
 # - 模型二选一：配置了 DEEPSEEK_API_KEY 就走 DeepSeek 的 Anthropic 兼容端点（默认 deepseek-flash，
 #   调用时关闭 thinking）；否则走 Anthropic 官方（默认 claude-sonnet-5-5）。
-# - 存储二选一：配置了 DATABASE_URL 就走 PostgreSQL（跨进程共享会话、CAS 版本与购物车原子累加），
-#   否则回退本地 SQLite 文件；配置了 REDIS_URL 就用 Redis 分布式回合锁，否则回退单进程内存锁。
-#   docker-compose.yml 会注入这两个变量，所以容器里默认就是 postgres + redis 的生产式组合。
+# - 存储：只使用 PostgreSQL（必须配置 DATABASE_URL，没有 SQLite 回退，也没有 JSON 数据文件）；
+#   配置了 REDIS_URL 就用 Redis 分布式回合锁，否则回退单进程内存锁。
+#   docker-compose.yml 会注入这两个变量，所以容器里就是 postgres + redis 的生产式组合。
 # - .env 加载顺序：系统环境变量 > 项目根 .env > 上一级目录 .env（已存在的变量不会被覆盖）。
 
 from __future__ import annotations
@@ -26,19 +26,16 @@ except Exception:  # pragma: no cover - 仅作为可选增强
     def load_dotenv(*_: object, **__: object) -> bool:
         return False
 
-# 路径常量：BASE_DIR = app/，PROJECT_DIR = 项目根，DATA_DIR/SKILLS_DIR/WEB_DIR 各自指向数据、技能与前端。
+# 路径常量：BASE_DIR = app/，PROJECT_DIR = 项目根；SKILLS_DIR/WEB_DIR 指向技能与前端。
+# 业务数据（商品、券、订单等）全部在 PostgreSQL 里，不再有数据目录与 JSON 文件。
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
-DATA_DIR = BASE_DIR / "data"
 SKILLS_DIR = BASE_DIR / "skills"
 WEB_DIR = PROJECT_DIR / "web"
 # 放在模块级加载一次：环境里已有的变量优先，不覆盖；两处 .env 依次兜底。
 # 必须早于下面所有 os.environ.get，否则 .env 里写的路径/连接串读不到。
 load_dotenv(PROJECT_DIR / ".env")
 load_dotenv(PROJECT_DIR.parent / ".env")
-
-# SQLite 回退位置可用 APP_DB_PATH 覆盖；Docker 里设为 /data/campus_trading.db（见 docker-compose.yml）。
-DB_PATH = Path(os.environ.get("APP_DB_PATH", str(PROJECT_DIR / "campus_trading.db")))
 
 # DeepSeek 的 Anthropic 兼容端点地址（可用 DEEPSEEK_BASE_URL 覆盖）。
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/anthropic"
@@ -54,7 +51,7 @@ TURN_LOCK_PREFIX = "chat:turn-lock:"
 
 
 def database_url() -> str:
-    """PostgreSQL 连接串；为空表示回退 SQLite。"""
+    """PostgreSQL 连接串；必须配置（项目唯一数据源，不再有 SQLite 回退）。"""
     return os.environ.get("DATABASE_URL", "").strip()
 
 

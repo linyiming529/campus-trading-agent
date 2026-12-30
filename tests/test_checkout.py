@@ -1,6 +1,6 @@
 """真实下单（微信扫码支付）测试：预下单 → 确认支付 → 扣库存/写订单/清购物车，幂等与异常分支。
 
-不访问真实模型：请求走真实 HTTP（TestClient），数据落 SQLite 临时库（容器里是 PostgreSQL）。
+不访问真实模型：请求走真实 HTTP（TestClient），数据落 PostgreSQL（app 容器里的 DATABASE_URL）。
 测试用一个随机 id 的专用商品，避免消耗演示商品的库存；每个用例开始前把它的库存重置为 3。
 """
 
@@ -18,12 +18,8 @@ import secrets
 import tempfile
 import unittest
 
-# 与 test_api.py 共用同一个临时库路径；单独运行时也兜底指向临时文件。
+# 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

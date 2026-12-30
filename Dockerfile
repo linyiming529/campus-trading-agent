@@ -11,7 +11,7 @@ COPY requirements.txt ./
 RUN python -m pip install -r requirements.txt
 COPY app ./app
 COPY web ./web
-# 带上测试集，便于在容器内直接跑 unittest（含双后端集成测试），无需挂载宿主机目录。
+# 带上测试集，便于在容器内直接跑 unittest（连 PostgreSQL / Redis 的集成测试），无需挂载宿主机目录。
 COPY tests ./tests
 
 EXPOSE 8010

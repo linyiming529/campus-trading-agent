@@ -5,8 +5,9 @@
 """
 
 # 中文导读（FastAPI 路由装配）：
-# - 启动时模块顶层执行一次：加载目录 Catalog → 按 DATABASE_URL 选 PostgreSQL/SQLite 状态层 → 播种种子记忆与
-#   演示账号（demo-user / demo-user-2）→ 构建商家服务与模型客户端；按 REDIS_URL 选 Redis 分布式回合锁/内存锁。
+# - 启动时模块顶层执行一次：连接 PostgreSQL 状态层（项目唯一数据源，不再有 SQLite / JSON 文件）→ 幂等写入内置种子数据
+#   （商品/券/演示订单/政策/用户画像/种子记忆/经营指标/活动）→ 建目录 Catalog（从 PostgreSQL 读进内存）→
+#   播种种子记忆与演示账号（demo-user / demo-user-2）→ 构建商家服务与模型客户端；按 REDIS_URL 选 Redis 回合锁/内存锁。
 # - 路由分四块：页面（/、/orders、/merchant）、认证（/api/auth/register|login|me|logout）、
 #   C 端 API（/api/session、/api/chat、/api/cart/*、/api/checkout/*、/api/products、/api/orders、/api/me/orders、/api/memory）、
 #   —— 下单走「微信扫码」两步：/api/checkout/pay 生成支付单与二维码，/api/checkout/confirm 确认后真实扣库存、写订单、清购物车；
@@ -57,6 +58,7 @@ from .prompts import (
     shopping_system_prompt,
     skill_names,
 )
+from .seed_data import SEED_DATA as SEED
 from .storage import SessionConflictError, make_storage
 from .tools import ShoppingExecutor, shopping_tools
 from .turn_lock import make_turn_lock
@@ -65,14 +67,16 @@ logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- 全局装配（模块导入时执行一次）
 
-# 全局装配（只执行一次）：目录读内存、状态层建表/播种、商家服务、模型客户端、回合锁。
-catalog = Catalog(config.DATA_DIR)
-# 状态层：有 DATABASE_URL 用 PostgreSQL（跨 worker），否则回退 SQLite；接口完全一致。
+# 全局装配（只执行一次）：先连 PostgreSQL 状态层（唯一数据源），幂等写入内置种子数据，再把目录读进内存。
 storage = make_storage()
-# 把 memory_seed.json 里的种子事实按用户播种一次（marker 表防重复）。
+# 内置演示数据（app/seed_data.py，原 app/data/*.json）幂等写入 PostgreSQL：
+# 商品/券/演示订单/政策/用户画像/种子记忆/经营指标/活动；ON CONFLICT DO NOTHING，不覆盖真实数据。
+storage.seed_catalog(SEED)
+# 目录 Catalog：从 PostgreSQL 读取全部业务数据并建内存索引（商品、券、订单、政策、用户、指标、活动、库存覆盖）。
+catalog = Catalog(storage)
+# 把 memory_seed 表里的种子事实按用户播种一次（marker 表防重复）。
 storage.seed_memory(catalog)
-# 预置演示账号：user_id 与 users.json / orders.json 对齐，登录后立刻能看到画像与自己的订单。
-# 密码只在首次创建时哈希入库（scrypt 较慢，重复启动不再重算）。
+# 预置演示账号：登录后立刻能看到画像与自己的订单；密码只在首次创建时哈希入库（scrypt 较慢，重复启动不再重算）。
 DEMO_ACCOUNTS = (("demo-user", "priya123"), ("demo-user-2", "sam123"))
 for _user_id, _password in DEMO_ACCOUNTS:
     auth.seed_account(storage, _user_id, _password)
@@ -96,8 +100,6 @@ DEMO_ADDRESSES = {
 for _user_id, _address in DEMO_ADDRESSES.items():
     if storage.get_user_address(_user_id) is None:
         storage.save_user_address(_user_id, _address)
-# 把库里已上架的自定义商品（AI 新增）合并进内存目录；可多次调用，签名没变会直接跳过。
-catalog.refresh_custom(storage.list_custom_products)
 # 商家业务逻辑对象（快照、指标、暂存变更、护栏），不依赖模型。
 merchant_service = MerchantService(catalog, storage)
 # 模型客户端：按环境变量决定 DeepSeek 或 Anthropic；没有凭据时为 None。
@@ -151,22 +153,17 @@ async def security_headers_and_cache(request, call_next):
     return response
 
 
-# 多 worker 同步：任意 /api/ 请求进来前，让内存目录与数据库对齐：
-# - custom_products → 自定义商品（签名没变直接返回）；
-# - orders → 真实下单产生的订单（A worker 下的单，B worker 的下一次请求也能查到）；
-# - stock_levels → 库存覆盖（下单扣减、商家改库存后的权威库存）。
+# 多 worker 同步：任意 /api/ 请求进来前，让内存目录与 PostgreSQL 对齐。
+# Catalog.reload() 一次性从库里读商品/券/订单/政策/用户/种子记忆/指标/活动/库存覆盖，
+# 内容签名没变会直接跳过重建；两个 uvicorn worker 各自执行，所以 A worker 上的下单、上架、
+# 调价、库存变更、发货，B worker 的下一次请求都能看到。
 @app.middleware("http")
 async def sync_catalog_state(request, call_next):
     if request.url.path.startswith("/api/"):
         try:
-            catalog.refresh_custom(storage.list_custom_products)
+            catalog.reload()
         except Exception:  # 刷新失败不能影响主流程，记录日志后用现有目录继续
-            logger.exception("refresh custom products failed")
-        try:
-            catalog.refresh_orders(storage.list_orders)
-            catalog.apply_stock_levels(storage.stock_levels())
-        except Exception:
-            logger.exception("refresh orders/stock failed")
+            logger.exception("reload catalog from postgres failed")
     return await call_next(request)
 
 
@@ -597,7 +594,7 @@ async def product_detail(product_id: str) -> dict[str, Any]:
     return product.model_dump()
 
 
-# 自定义商品图：从 custom_products 表读出 base64 转二进制返回；内置商品或未上传图返回 404。
+# 商品图：从 products 表读出 base64 转二进制返回；内置商品或未上传图返回 404。
 @app.get("/api/products/{product_id}/image")
 async def product_image(product_id: str) -> Response:
     row = storage.get_custom_product_image(product_id)
@@ -966,7 +963,7 @@ async def merchant_listing_detail(
     return detail
 
 
-# 新增商品上传限制：只收常见位图，大小 ≤3MB（确认上架时图片会转 base64 存进 custom_products 表）。
+# 新增商品上传限制：只收常见位图，大小 ≤3MB（确认上架时图片会转 base64 存进 products 表）。
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 # 新商品沿用 AR-1001 风格编号：取目录里已有的最大数字 + 1（变体 id 如 AR-1200-S 不参与）。
@@ -1072,8 +1069,8 @@ async def create_product(
     try:
         catalog.add_product(product_model)
     except ValueError:
-        # 极端竞态：另一个 worker 已把同编号同步进本进程，以库为准重建自定义商品部分即可。
-        catalog.refresh_custom(storage.list_custom_products)
+        # 极端竞态：另一个 worker 已把同编号同步进本进程，以 PostgreSQL 为准重新加载目录即可。
+        catalog.reload()
     return {
         "ok": True,
         "product_id": product_id,

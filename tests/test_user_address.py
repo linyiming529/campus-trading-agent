@@ -1,6 +1,6 @@
 """默认收货地址测试：演示账号预置、查看/修改默认地址、下单自动保存、校园自提不覆盖校区楼栋。
 
-不访问真实模型：请求走真实 HTTP（TestClient），数据落 SQLite 临时库（容器里是 PostgreSQL）。
+不访问真实模型：请求走真实 HTTP（TestClient），数据落 PostgreSQL（app 容器里的 DATABASE_URL）。
 测试用一个随机 id 的自定义商品（归 demo-user），每个用例用随机新用户，互不干扰。
 """
 
@@ -12,12 +12,8 @@ import secrets
 import tempfile
 import unittest
 
-# 与 test_api.py 共用同一个临时库路径；单独运行时也兜底指向临时文件。
+# 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

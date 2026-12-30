@@ -1,7 +1,6 @@
 """认证与数据隔离测试：注册/登录/退出、令牌过期、会话归属校验、订单只属于自己。
 
-本地跑用 SQLite 临时库（与 test_api.py 同一个 APP_DB_PATH），容器里跑自动切到
-PostgreSQL；测试不依赖真实模型。
+测试连 PostgreSQL（app 容器里的 DATABASE_URL，独立数据用随机用户/自建商品区分）；不依赖真实模型。
 """
 
 # 中文导读：
@@ -18,13 +17,8 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 
-# 与 test_api.py 共用同一个临时库路径（它先导入并重建库）；这里不 unlink，只兜底路径。
 # 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 
 from fastapi.testclient import TestClient  # noqa: E402
 

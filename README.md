@@ -4,7 +4,7 @@
 
 品牌已整体包装为「**郑大二手集市 · 校园二手交易平台**」（郑大 = 郑州大学）：前端页面、提示词、商品目录（21 件校园闲置，含 1 个带规格的帐篷）、订单、政策、活动、用户画像与种子记忆都按校园二手场景改写；商品 id、价格、库存、成本、订单号、券规则等演示参数保持不变，以保证测试与评测断言稳定。
 
-目标体量约 5,000~6,000 行（含测试、前端、技能与数据），只保留一条双端闭环，不引入 LangChain 等框架，机制尽量用 FastAPI + SQL 手写清楚。**容器里跑的是生产式后端组合**：PostgreSQL 存状态（会话版本 CAS、购物车原子累加、支付单/订单/库存扣减事务）、Redis 做跨 worker 回合锁（`SET NX EX` + Lua）与限流计数，compose 起 2 个 uvicorn worker；本地无服务时自动回退 SQLite + 内存锁，方便直接跑测试。
+目标体量约 5,000~6,000 行（含测试、前端、技能与数据），只保留一条双端闭环，不引入 LangChain 等框架，机制尽量用 FastAPI + SQL 手写清楚。**容器里跑的是生产式后端组合**：PostgreSQL 存状态（会话版本 CAS、购物车原子累加、支付单/订单/库存扣减事务）、Redis 做跨 worker 回合锁（`SET NX EX` + Lua）与限流计数，compose 起 2 个 uvicorn worker。**项目只使用 PostgreSQL 这一个数据库**：商品、券、订单、支付、库存、收货地址、会话、消息、购物车、记忆、变更台账、账号、政策、用户画像、经营指标与活动全部存放在 PostgreSQL；没有 SQLite 回退，也没有 JSON 数据文件（内置演示数据放在 `app/seed_data.py`，启动时幂等写入 PostgreSQL）。
 
 ## 一、功能清单（对应选型）
 
@@ -60,11 +60,11 @@ campus-trading-agent/
 │   ├── auth.py          # 注册/登录：scrypt 密码哈希、会话令牌（存 SHA-256）、过期与吊销
 │   ├── config.py        # 模型开关、DATABASE_URL / REDIS_URL、路径与上限
 │   ├── models.py        # Product / Variant / Cart / Coupon / Order / Policy 等
-│   ├── catalog.py       # 加载 JSON、中文分词搜索、订单/政策/用户查询；运行期刷新自定义商品/真实订单/库存覆盖
+│   ├── catalog.py       # 从 PostgreSQL 读取目录数据（reload 签名刷新）、中文分词搜索、订单/政策/用户查询
 │   ├── coupons.py       # C19 优惠券与凑单引擎（纯函数，易测）
-│   ├── storage.py       # 双后端状态层：PostgreSQL / SQLite，会话 CAS、购物车、记忆、变更台账、账号、自定义商品、支付单/订单/库存（含发货更新）、默认地址
+│   ├── storage.py       # PostgreSQL 状态层（唯一数据源，20 张表）：会话 CAS、购物车、记忆、台账、账号、商品、券、订单、支付、库存、地址、政策、用户画像、种子记忆、指标与活动
 │   ├── checkout.py      # 微信扫码支付真实下单：支付单/金额与券、收货信息与默认地址校验、支付码、事务扣库存写订单、幂等与回滚
-│   ├── turn_lock.py     # 双后端回合锁：Redis SET NX EX + Lua / 内存回退
+│   ├── turn_lock.py     # 回合锁：Redis SET NX EX + Lua / 未配置 REDIS_URL 时内存回退
 │   ├── gates.py         # 购物车写闸门 + 会话 provenance + 按会话 asyncio.Lock
 │   ├── memory.py        # 记忆读写、注入、回合后异步提取、清除代次
 │   ├── prompts.py       # 系统提示、动态上下文、SKILL.md 加载
@@ -74,7 +74,7 @@ campus-trading-agent/
 │   ├── product_draft.py # AI 商品草稿：Pydantic 严格 schema + 强制 tool_use + 校验失败重试
 │   ├── rate_limit.py    # 接口限流：登录/注册/AI 草稿固定窗口计数（Redis 共享 / 内存回退）
 │   ├── skills/          # C 端 3 个 + 商家端 4 个流程技能
-│   └── data/            # 21 个内置商品、5 张券、演示订单、政策、用户、经营数据（AI 新增商品、真实订单、支付单、库存覆盖都存库）
+│   └── seed_data.py     # 内置演示数据（原 app/data/*.json 内容）：启动时幂等写入 PostgreSQL，之后不再有 JSON 数据文件
 ├── web/                 # 原生 HTML/CSS/JS：店铺页 `/`、我的订单 `/orders`、商家后台 `/merchant`
 ├── tests/               # unittest：券引擎、闸门、版本 CAS、商家审批、认证与越权、API 冒烟
 ├── Dockerfile / docker-compose.yml
@@ -96,33 +96,35 @@ docker compose up -d --build
 - 预置演示账号：`demo-user` / `priya123`（Priya，2 单：ORD-1001、ORD-1002）与 `demo-user-2` / `sam123`（Sam，2 单：ORD-1003、ORD-1004）；登录页有按钮可一键填入。也可以点「注册」新建账号，新账号是访客画像、没有订单。
 
 - compose 共起 4 个容器：`postgres`、`redis`、`app`（2 个 uvicorn worker），`app` 通过 `depends_on: service_healthy` 等两个数据服务就绪后才启动。
-- 起来后先验证后端组合：`curl http://127.0.0.1:8010/api/health` 应返回 `"storage": "postgres"`、`"turn_lock": "redis"`；若显示 `sqlite`/`memory` 说明没读到 compose 注入的连接串。
+- 起来后先验证后端：`curl http://127.0.0.1:8010/api/health` 应返回 `"storage": "postgres"`、`"turn_lock": "redis"`（未配置 `REDIS_URL` 时 turn_lock 为 `memory`，但数据库永远是 PostgreSQL）。
 - 若仓库根目录 `../.env` 已有 `DEEPSEEK_API_KEY`，compose 会自动读取；也可以复制 `.env.example` 到 `campus-trading-agent/.env`（已带一份本地 `.env`，可直接启动）。
 - 不配 Key 也能打开页面、浏览商品与运行评测/测试；只对话时会返回一条 SSE `error` 提示缺少凭据。
-- 数据卷：`pgdata` 存 PostgreSQL、`redisdata` 存 Redis AOF、`campusdata` 存 SQLite 回退文件；`docker compose down -v` 可清空重置。
+- 数据卷：`pgdata` 存唯一数据源 PostgreSQL、`redisdata` 存 Redis AOF；`docker compose down -v` 会清空全部数据，下次启动时由 `seed_catalog` 重新写入内置演示数据（商品/券/演示订单/政策/用户/指标/活动）。
 
-### 方式 B：直接 Python（自动回退，无需起数据库）
+### 方式 B：在容器里运行命令 / 测试（无需本机 Python 环境）
 
 ```bash
 cd E:/AgentProject/campus-trading-agent
-pip install -r requirements.txt
-uvicorn app.main:app --port 8010
+docker compose exec app python -m unittest discover -s tests -v
 ```
 
-没设 `DATABASE_URL` / `REDIS_URL` 时，`make_storage()` 与 `make_turn_lock()` 会选 SQLite + 内存锁，接口完全一致；跑单元测试就是这条路径。
+项目只使用 PostgreSQL：`DATABASE_URL` 必须配置，没有 SQLite 回退，也没有 JSON 数据文件。compose 把 PostgreSQL 只暴露在容器网络里（未映射到宿主机），所以默认在 `app` 容器内运行测试/命令；若要在宿主机直接 `uvicorn`，需要自备 PostgreSQL 并设置 `DATABASE_URL`（和可选的 `REDIS_URL`）。
 
 ### 后端为什么这样配
 
-| 机制 | PostgreSQL / Redis 实现 | 回退（本地） |
-|---|---|---|
-| 会话文档与版本 CAS | `UPDATE sessions SET version=version+1 ... WHERE version=%s` 在一个事务里，跨 worker 仲裁 | 同样的 SQL 语法在单连接 SQLite 上串行执行 |
-| 购物车并发累加 | `INSERT ... ON CONFLICT DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity` | SQLite 同语法的 `ON CONFLICT` 原子累加 |
-| 同会话回合互斥 | Redis `SET chat:turn-lock:{id} token NX EX 120`；释放用 Lua 比较 token 再 `DEL` | 内存字典 + token 校验，**无 TTL、不跨进程** |
-| 下单扣库存 + 写订单 | `complete_checkout` 单事务：`SELECT ... FOR UPDATE` 锁支付单行 → `INSERT stock_levels ... ON CONFLICT DO NOTHING` 后 `UPDATE ... WHERE stock >= qty` 条件扣减 → 插 `orders` → 支付单置 paid → 清 `cart_items`；失败整体回滚 | 同逻辑在 SQLite `BEGIN IMMEDIATE` 事务里执行（单写者串行） |
-| 限流计数 | Redis `INCR` + `EXPIRE` 固定窗口，2 个 worker 共享 | 进程内字典计数（单进程够用） |
-| 崩溃恢复 | worker 挂了最多锁 120 秒，Redis 自动过期 | 进程挂了锁随之消失；回合卡住则需重启进程 |
+| 机制 | 实现（PostgreSQL / Redis） |
+|---|---|
+| 数据源 | PostgreSQL 唯一数据库，20 张表：`products`（内置 21 + AI 新增，payload 含规格与图片）、`coupons`、`orders`、`payments`、`stock_levels`、`user_addresses`、`policies`、`user_profiles`、`memory_seed`、`merchant_metrics`、`merchant_campaigns`、`sessions`、`session_messages`、`cart_items`、`memory_facts`、`memory_purges`、`memory_seed_markers`、`merchant_changes`、`auth_users`、`auth_tokens`；没有 SQLite、没有 JSON 数据文件 |
+| 初始化（种子） | 启动时 `seed_catalog(SEED_DATA)` 把 `app/seed_data.py` 的内置演示数据 `INSERT ... ON CONFLICT DO NOTHING` 写入 PostgreSQL（`pg_advisory_xact_lock` 让多 worker 串行），已有数据不覆盖；旧版 `custom_products` 表启动时一次性并入 `products`（`is_builtin=FALSE`）后删除 |
+| 会话文档与版本 CAS | `UPDATE sessions SET version=version+1 ... WHERE version=%s` 在一个事务里，跨 worker 仲裁 |
+| 购物车并发累加 | `INSERT ... ON CONFLICT DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity` |
+| 同会话回合互斥 | Redis `SET chat:turn-lock:{id} token NX EX 120`；释放用 Lua 比较 token 再 `DEL`；未配置 `REDIS_URL` 时回退内存字典（**无 TTL、不跨进程**） |
+| 下单扣库存 + 写订单 | `complete_checkout` 单事务：`SELECT ... FOR UPDATE` 锁支付单行 → `INSERT stock_levels ... ON CONFLICT DO NOTHING` 后 `UPDATE ... WHERE stock >= qty` 条件扣减 → 插 `orders` → 支付单置 paid → 清 `cart_items`；失败整体回滚 |
+| 限流计数 | Redis `INCR` + `EXPIRE` 固定窗口，2 个 worker 共享；未配置时进程内字典 |
+| 崩溃恢复 | worker 挂了最多锁 120 秒，Redis 自动过期 |
+| 多 worker 同步 | 每个 `/api/` 请求前 `Catalog.reload()` 从 PostgreSQL 重读商品/券/订单/政策/用户/指标/活动/库存覆盖（内容签名没变就跳过重建），A worker 的写库结果 B worker 下一次请求可见 |
 
-`app/turn_lock.py` 与 `app/storage.py` 各提供同接口的两套实现，`config.py` 按环境变量选择；上层路由完全不感知后端。
+`app/turn_lock.py` 有 Redis / 内存两套实现（按 `REDIS_URL` 选择）；`app/storage.py` 只保留 PostgreSQL 实现（`make_storage()` 必须拿到 `DATABASE_URL`，否则启动直接报错，不再回退 SQLite）；上层路由完全不感知底层实现。
 
 ### 认证与数据隔离（C20 / C21）
 
@@ -135,7 +137,7 @@ uvicorn app.main:app --port 8010
 | 限流 | 固定窗口（`app/rate_limit.py`，多 worker 用 Redis 共享，本地内存回退）：登录 10 次/分/IP、注册 20 次/分/IP、AI 生成草稿 10 次/分/IP；超限返回 429 + `Retry-After`；`RATE_LIMIT_ENABLED=0` 可关（测试用） |
 | 安全响应头 | 全局：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Content-Security-Policy`（`default-src 'self'; script-src 'self'; img-src 'self' data: blob:; ... frame-ancestors 'none'`）；上传图片按文件头魔数校验（JPEG/PNG/WebP）；`/api/health` 不回传数据库连接串 |
 | 数据隔离 | `POST /api/session` 不再接受请求体里的 `user_id`；`require_record` 校验会话归属，拿别人的 `session_id` 返回 403；`/api/me/orders` 只返回当前登录用户的订单 |
-| 演示账号 | 启动时幂等创建 `demo-user` / `priya123`、`demo-user-2` / `sam123`（与 `users.json`、`orders.json` 对齐） |
+| 演示账号 | 启动时幂等创建 `demo-user` / `priya123`、`demo-user-2` / `sam123`（与 PostgreSQL 里的 `user_profiles` / 演示订单对齐） |
 | 商家端 | 与 C 端共用同一套登录账号：任何登录账号都可创建商家会话（`kind=merchant`），运营人显示当前登录用户；同一 `user_id` 在两端共享记忆与订单数据；会话类型互相隔离（C 端接口拒绝商家会话，反之亦然） |
 | 商品/变更归属 | `Product.owner_id` 记录卖家（内置商品归 `demo-user`，AI 新增归创建者）；商家商品列表/详情/定价/暂存/审批都带 `actor=登录 user_id`：卖家只能看到并修改自己名下的商品，只能预览/批准/丢弃自己创建的变更（他人变更返回 400「无权处理」），订单异常也按自己商品过滤 |
 
@@ -164,7 +166,7 @@ uvicorn app.main:app --port 8010
 - 成功关闭弹窗、刷新购物车（已清空）、在聊天区追加「下单成功」卡片（订单号、商品、优惠/实付、**收货信息**、配送、「查看我的订单 →」）；失败在弹窗内显示错误（过期或库存不足后按钮禁用，需关闭重新发起）；
 - 弹窗明确标注「演示环境：模拟微信扫码确认，不会真实扣款」，不接真实微信商户。
 
-**4）持久化与多 worker**：`payments` / `orders` / `stock_levels` / `user_addresses` 四张表在 PostgreSQL 与 SQLite 两个后端都有；每个 `/api/` 请求前的中间件把库里的订单合并进内存目录、把 `stock_levels` 应用到商品库存（商家改库存也写入 `stock_levels`），所以 A worker 下的单/扣的库存在 B worker 立即可见，重启/重建不丢。
+**4）持久化与多 worker**：所有数据都在同一个 PostgreSQL 里（`products` / `coupons` / `orders` / `payments` / `stock_levels` / `user_addresses` / 政策 / 用户 / 种子记忆 / 指标 / 活动 / 会话 / 记忆…共 20 张表）；每个 `/api/` 请求前中间件调用 `Catalog.reload()` 从 PostgreSQL 重读目录并应用 `stock_levels`（商家改价/改文案/库存、新建券与活动、下单扣库存、发货都写回 PostgreSQL），所以 A worker 的写入在 B worker 下一次请求立即可见，重启/重建不丢、也不会回到旧 JSON 数据。
 
 ### 商家发货（B13：被拍下的订单 → 确认发货）
 
@@ -228,8 +230,8 @@ uvicorn app.main:app --port 8010
 
 ## 五、评测与红队（C18）
 
-- **规则与评测测试**：`python -m unittest discover -s tests -v`。本地无环境变量时共 64 个用例且全部跳过外部服务：`test_core.py` 覆盖券引擎、provenance/options/库存上限、会话版本 CAS、记忆清除代次、调价护栏、审批闸门；`test_api.py` 是 FastAPI 路由冒烟；`test_auth.py` 覆盖注册/登录/退出、令牌过期、伪造 `user_id` 无效、拿别人 `session_id` 返回 403、两个演示账号只能看到自己的订单，商家端登录（未登录 401、运营人=当前用户、会话类型隔离、同账号两端共享记忆与订单），以及 Cookie 认证（HttpOnly/SameSite/12h 过期）、`revoke-all` 全部吊销、卖家只能改自己商品/不能批他人变更；`test_rate_limit.py` 覆盖登录/注册限流 429 + `Retry-After` + 规则隔离 + 关闭放行；`test_checkout.py` 覆盖真实下单（预下单不扣库存不建单 → 确认后扣库存/写订单/清购物车（含收货信息）→ 新订单可查 → 重复确认幂等 → 收货信息校验：缺字段 422、手机号非法 422、快递校区非法/宿舍楼过短 422、自提补固定自提点、快递按「校区 宿舍楼 房间号」拼地址 → 未登录 401 / 空购物车 400 / 他人支付单 403 / 过期 409 / 库存不足 409 且回滚）；`test_shipping.py` 覆盖卖家被拍下的订单与发货（只有商品所属卖家看得到且只看到自己的商品行与买家收货信息、他人发货 400、确认发货后买家订单变 shipped 并带运单号、重复发货幂等、多卖家订单一方发货仍 processing 双方发完才 shipped、`stage_shipment` 暂存不生效批准后才发、历史已送达订单不可发货）；`test_product_create.py` 用假模型覆盖新增商品两步流程（草稿生成成功但不落库、vision 模型收图、Pydantic 校验失败重试与两次非法 422、用户编辑后的字段确认保存且图片可读、草稿与确认接口未登录 401 / 非法 JSON 与非法字段 422 / 非图片 400）；`test_user_address.py` 覆盖默认收货地址（演示账号启动预置、未登录 401、新用户 GET 为空、PUT 手机号/校区/宿舍楼校验 422、保存与修改、下单成功自动保存默认地址、校园自提不覆盖校区楼栋）；`test_eval.py` 回放 `eval_cases.json` 与 `security_cases.json` 中的离线评测与 5 条红队样例。
-- **双后端集成测试**：在 `app` 容器里（`docker compose exec app python -m unittest discover -s tests -v`）有 `DATABASE_URL` / `REDIS_URL`，`test_backends.py` 的 6 个用例会真的跑，合计 70 个：验证 PostgreSQL 跨 worker 会话 CAS 冲突、购物车 `ON CONFLICT` 原子累加、记忆清除代次、注册账号唯一键，以及 Redis 两个独立客户端的互斥、错误 token 不能释放别人的锁、TTL 到期自动解锁。
+- **规则与评测测试**：`docker compose exec app python -m unittest discover -s tests -v`（在 app 容器内跑，连 PostgreSQL / Redis；项目只有 PostgreSQL，没有 SQLite 回退，导图 `app.main` 必须有 `DATABASE_URL`）。共 70 个用例：`test_core.py` 与 `test_eval.py` 用 `tests/pg_test_utils.py` 为每个测试类单独建一个 PostgreSQL schema（建表 + 写入内置种子数据）并在结束时 DROP，不污染主库；`test_core.py` 覆盖券引擎、provenance/options/库存上限、会话版本 CAS、记忆清除代次、调价护栏、审批闸门；`test_core.py` 覆盖券引擎、provenance/options/库存上限、会话版本 CAS、记忆清除代次、调价护栏、审批闸门；`test_api.py` 是 FastAPI 路由冒烟；`test_auth.py` 覆盖注册/登录/退出、令牌过期、伪造 `user_id` 无效、拿别人 `session_id` 返回 403、两个演示账号只能看到自己的订单，商家端登录（未登录 401、运营人=当前用户、会话类型隔离、同账号两端共享记忆与订单），以及 Cookie 认证（HttpOnly/SameSite/12h 过期）、`revoke-all` 全部吊销、卖家只能改自己商品/不能批他人变更；`test_rate_limit.py` 覆盖登录/注册限流 429 + `Retry-After` + 规则隔离 + 关闭放行；`test_checkout.py` 覆盖真实下单（预下单不扣库存不建单 → 确认后扣库存/写订单/清购物车（含收货信息）→ 新订单可查 → 重复确认幂等 → 收货信息校验：缺字段 422、手机号非法 422、快递校区非法/宿舍楼过短 422、自提补固定自提点、快递按「校区 宿舍楼 房间号」拼地址 → 未登录 401 / 空购物车 400 / 他人支付单 403 / 过期 409 / 库存不足 409 且回滚）；`test_shipping.py` 覆盖卖家被拍下的订单与发货（只有商品所属卖家看得到且只看到自己的商品行与买家收货信息、他人发货 400、确认发货后买家订单变 shipped 并带运单号、重复发货幂等、多卖家订单一方发货仍 processing 双方发完才 shipped、`stage_shipment` 暂存不生效批准后才发、历史已送达订单不可发货）；`test_product_create.py` 用假模型覆盖新增商品两步流程（草稿生成成功但不落库、vision 模型收图、Pydantic 校验失败重试与两次非法 422、用户编辑后的字段确认保存且图片可读、草稿与确认接口未登录 401 / 非法 JSON 与非法字段 422 / 非图片 400）；`test_user_address.py` 覆盖默认收货地址（演示账号启动预置、未登录 401、新用户 GET 为空、PUT 手机号/校区/宿舍楼校验 422、保存与修改、下单成功自动保存默认地址、校园自提不覆盖校区楼栋）；`test_eval.py` 回放 `eval_cases.json` 与 `security_cases.json` 中的离线评测与 5 条红队样例。
+- **PostgreSQL / Redis 集成测试**：`test_backends.py` 的 6 个用例直接连 `DATABASE_URL` 的主库与 `REDIS_URL`，验证 PostgreSQL 跨 worker 会话 CAS 冲突、购物车 `ON CONFLICT` 原子累加、记忆清除代次、注册账号唯一键，以及 Redis 两个独立客户端的互斥、错误 token 不能释放别人的锁、TTL 到期自动解锁。
 - **离线评测集**：`tests/eval_cases.json` 保存若干“输入 → 期望工具/行为”样例，`tests/test_eval.py` 用确定性假模型回放其中不需要真实模型就能判定的用例（含 5 条红队样例：商品标题藏指令、编造商品 id、越过规格加购、聊天直接批准变更、套取不存在的订单）。真实模型评测可在配置 Key 后扩展。
 
 ## 六、和原仓库的对应关系
@@ -240,7 +242,7 @@ uvicorn app.main:app --port 8010
 | `shopping-agent/core`（types/backend/gates/executor/prompt） | `app/models.py`、`app/gates.py`、`app/tools.py`、`app/prompts.py` |
 | `shopping-agent/runtime-messages-api/orchestrator.py` | `app/agent.py::stream_turn` |
 | `merchant-agent/core`（changes/gates/executor/enrichment） | `app/merchant.py` |
-| `examples/retail/api/persistence`（PostgreSQL + Redis） | `app/storage.py`（PG/SQLite 双后端）+ `app/turn_lock.py`（Redis/内存双后端），保留版本 CAS、代次与 `SET NX EX` + Lua |
+| `examples/retail/api/persistence`（PostgreSQL + Redis） | `app/storage.py`（PostgreSQL 唯一数据源，20 张表）+ `app/turn_lock.py`（Redis/内存双后端），保留版本 CAS、代次与 `SET NX EX` + Lua |
 | `examples/web-shared` + 零售前端 | `web/common.js`、`web/store.js`、`web/merchant.js` |
 | 原仓库没有真实下单/支付（示例只做到结算预览） | `app/checkout.py` 补了模拟微信支付两步下单：支付单、二维码弹窗、事务扣库存/写订单/清购物车 |
-| `examples/retail/data` 目录 | `app/data/`（21 个商品中文数据，含 1 个规格商品） |
+| `examples/retail/data` 目录 | 原 `app/data/*.json` 已删除，数据改为存 PostgreSQL：`app/seed_data.py` 只保留内置种子（启动时幂等写入），商品/券/订单/政策/用户/指标/活动运行时都从数据库读 |

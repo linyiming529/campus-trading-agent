@@ -1,13 +1,12 @@
-"""双后端集成测试：只在配置了 DATABASE_URL / REDIS_URL 的环境里真正跑。
+"""PostgreSQL / Redis 集成测试：在配置了 DATABASE_URL / REDIS_URL 的环境（app 容器）里运行。
 
-本地直接 `python -m unittest discover -s tests` 时这两个变量为空，整文件跳过，
-所以原有 33 个用例依旧不依赖任何外部服务；在 compose 的 app 容器里则验证
-PostgreSQL 的 CAS/原子累加与 Redis 的跨进程回合锁语义。
+PostgreSQL 已是项目唯一数据源（没有 SQLite 回退）；这里直接连主库验证 CAS / 原子累加 /
+清除代次与账号唯一键，以及 Redis 的跨进程回合锁语义。测试数据都用随机 key 并在结束时清理。
 """
 
 # 中文导读：
 # - PostgresStorageTest：模拟两个 worker 各自 load 同一会话，验证后写者触发 SessionConflictError；
-#   验证购物车 ON CONFLICT 累加、记忆清除代次。
+#   验证购物车 ON CONFLICT 累加、记忆清除代次、账号唯一键。
 # - RedisTurnLockTest：用两个独立的 RedisTurnLock 实例模拟两个进程，验证互斥、
 #   token 校验（旧 token 不能删新锁）与 TTL 自动过期。
 
@@ -52,7 +51,7 @@ class PostgresStorageTest(unittest.TestCase):
         sid = record["session_id"]
         self.storage.add_cart(sid, "AR-1001", 2)
         self.storage.add_cart(sid, "AR-1001", 3)
-        lines = {row["product_id"]: row["quantity"] for row in self.storage.cart_lines(sid, _catalog())}
+        lines = {row["product_id"]: row["quantity"] for row in self.storage.cart_lines(sid, _catalog(self.storage))}
         self.assertEqual(lines.get("AR-1001"), 5)
         self.storage.delete_session(sid)
 
@@ -76,10 +75,10 @@ class PostgresStorageTest(unittest.TestCase):
         self.assertEqual(row["role"], "customer")
 
 
-def _catalog():
+def _catalog(storage):
     from app.catalog import Catalog
 
-    return Catalog(config.DATA_DIR)
+    return Catalog(storage)
 
 
 @unittest.skipUnless(config.redis_url(), "未配置 REDIS_URL，跳过 Redis 集成测试")

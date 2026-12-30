@@ -1,6 +1,6 @@
 """卖家被拍下的订单与发货测试：归属过滤、确认发货、整单状态聚合、暂存发货审批闸门。
 
-不访问真实模型：请求走真实 HTTP（TestClient），数据落 SQLite 临时库（容器里是 PostgreSQL）。
+不访问真实模型：请求走真实 HTTP（TestClient），数据落 PostgreSQL（app 容器里的 DATABASE_URL）。
 两个随机卖家各有一个自定义测试商品；买家下单后验证：
 - 只有商品所属卖家能在 /api/merchant/orders 看到订单，且只看到自己的商品行；
 - 其他卖家尝试发货 400；卖家确认发货后买家订单状态变 shipped 并带运单号；重复发货幂等；
@@ -17,12 +17,8 @@ import secrets
 import tempfile
 import unittest
 
-# 与 test_api.py 共用同一个临时库路径；单独运行时也兜底指向临时文件。
+# 测试套件关闭限流（限流单独由 test_rate_limit.py 用内存限流器覆盖），避免多次登录/注册触发 429。
 os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
-os.environ.setdefault(
-    "APP_DB_PATH",
-    str(pathlib.Path(tempfile.gettempdir()) / "campus_trading_test_api.db"),
-)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
